@@ -428,7 +428,33 @@ def create_pay_request_with_payer_data(
 
 
 def parse_pay_request(payload: str) -> PayRequest:
-    return PayRequest.from_json(payload)
+    try:
+        pay_request = PayRequest.from_json(payload)
+        compliance = (
+            compliance_from_payer_data(pay_request.payer_data)
+            if pay_request.payer_data
+            else None
+        )
+    except (
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+    ) as ex:
+        raise InvalidRequestException(
+            f"Error parsing pay request: {ex}",
+            ErrorCode.PARSE_PAYREQ_REQUEST_ERROR,
+        ) from ex
+    # The generic deserializer does not enforce primitive field types, and bool
+    # is a subclass of int.
+    timestamp = compliance.signature_timestamp if compliance else 0
+    if not isinstance(timestamp, int) or isinstance(timestamp, bool):
+        raise InvalidRequestException(
+            "Error parsing pay request: signatureTimestamp must be an integer",
+            ErrorCode.PARSE_PAYREQ_REQUEST_ERROR,
+        )
+    return pay_request
 
 
 def create_uma_lnurlp_request_url(
