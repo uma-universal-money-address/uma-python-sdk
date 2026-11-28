@@ -26,7 +26,7 @@ jobs:
       - name: "Install pipenv"
         run: "pip install pipenv wheel"
       - name: "Install dependencies"
-        run: "rm -rf $(pipenv --venv) && pipenv --python ${{ matrix.python_version }} install --dev"
+        run: "rm -rf $(pipenv --venv) && pipenv --python ${{ matrix.python_version }} sync --dev"
       - name: "Run pyre"
         run: |
           set -o pipefail

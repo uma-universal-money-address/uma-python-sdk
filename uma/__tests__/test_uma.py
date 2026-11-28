@@ -14,7 +14,11 @@ from uma.protocol.counterparty_data import create_counterparty_data_options
 
 from uma.protocol.counterparty_data import CounterpartyDataKeys
 from uma.protocol.currency import Currency
-from uma.exceptions import InvalidNonceException, InvalidSignatureException
+from uma.exceptions import (
+    InvalidNonceException,
+    InvalidRequestException,
+    InvalidSignatureException,
+)
 from uma.protocol.kyc_status import KycStatus
 from uma.protocol.payer_data import CompliancePayerData, compliance_from_payer_data
 from uma.nonce_cache import InMemoryNonceCache
@@ -1520,3 +1524,48 @@ class TestAsyncPublicKeyCache(IAsyncPublicKeyCache):
 
     async def gen_clear(self) -> None:
         self._cache.clear()
+
+
+def _uma_payreq_json(**compliance_overrides: object) -> str:
+    compliance = {
+        "utxos": [],
+        "kycStatus": "VERIFIED",
+        "signature": "sig",
+        "signatureNonce": "1",
+        "signatureTimestamp": 1700000000,
+        "utxoCallback": "https://example.com/utxo",
+        **compliance_overrides,
+    }
+    return json.dumps(
+        {
+            "amount": "1000.USD",
+            "convert": "USD",
+            "payerData": {"identifier": "$alice@vasp1.com", "compliance": compliance},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not json",
+        json.dumps({"amount": "abc.USD", "convert": "USD"}),
+        json.dumps({"amount": "1.2.3", "convert": "USD"}),
+        _uma_payreq_json(kycStatus="TRUSTMETOTALLY"),
+        _uma_payreq_json(kycStatus=5),
+        _uma_payreq_json(kycStatus=["VERIFIED"]),
+        _uma_payreq_json(signatureTimestamp="abc"),
+        _uma_payreq_json(signatureTimestamp=1.5),
+        _uma_payreq_json(signatureTimestamp=True),
+    ],
+)
+def test_parse_pay_request_rejects_malformed_payload(payload: str) -> None:
+    with pytest.raises(InvalidRequestException) as ex:
+        parse_pay_request(payload)
+    assert ex.value.error_code == ErrorCode.PARSE_PAYREQ_REQUEST_ERROR
+
+
+def test_parse_pay_request_accepts_valid_compliance() -> None:
+    pay_request = parse_pay_request(_uma_payreq_json())
+    compliance = compliance_from_payer_data(none_throws(pay_request.payer_data))
+    assert none_throws(compliance).kyc_status == KycStatus.VERIFIED

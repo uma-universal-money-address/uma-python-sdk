@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1
+
+- `parse_pay_request` now raises `InvalidRequestException` (`PARSE_PAYREQ_REQUEST_ERROR`, HTTP 400) for malformed pay requests, including bad JSON, malformed amounts, invalid `kycStatus` values and non-integer `signatureTimestamp`. Compliance data is now parsed up front instead of during signature verification. Callers that caught `KeyError`, `ValueError` or `TypeError` from `parse_pay_request` should catch `InvalidRequestException` (an `UmaException`) instead.
+
 ## 1.6.0
 
 - Support alternate settlement layers/assets.
