@@ -8,8 +8,8 @@ from typing import Optional
 from unittest.mock import patch
 
 import pytest
-from ecies import PrivateKey, decrypt
-from ecies.utils import generate_key
+from coincurve import PrivateKey
+from ecies import decrypt
 from uma.protocol.counterparty_data import create_counterparty_data_options
 
 from uma.protocol.counterparty_data import CounterpartyDataKeys
@@ -119,11 +119,11 @@ def _create_pubkey_response(
 
 
 def test_pay_request_create_and_parse() -> None:
-    sender_private_key = generate_key()
+    sender_private_key = PrivateKey()
     sender_pubkey_response = _create_pubkey_response(
         sender_private_key, sender_private_key
     )
-    receiver_private_key = generate_key()
+    receiver_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -178,17 +178,18 @@ def test_pay_request_create_and_parse() -> None:
     assert compliance is not None
     encrypted_travel_rule_info = compliance.encrypted_travel_rule_info
     assert encrypted_travel_rule_info is not None
-    private_key = PrivateKey(receiver_private_key.secret)
     assert (
-        decrypt(private_key.secret, bytes.fromhex(encrypted_travel_rule_info)).decode()
+        decrypt(
+            receiver_private_key.secret, bytes.fromhex(encrypted_travel_rule_info)
+        ).decode()
         == travel_rule_info
     )
 
 
 def test_sign_and_verify_payreq_backing_signatures() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
-    backing_vasp_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
+    backing_vasp_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -312,8 +313,8 @@ def test_parse_v0_currency() -> None:
 
 
 def test_parse_v0_pay_request() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -371,7 +372,7 @@ def test_parse_lnurl_pay_request() -> None:
 
 
 def test_lnurlp_request_url_create_and_parse() -> None:
-    private_key = generate_key()
+    private_key = PrivateKey()
     pubkey_response = _create_pubkey_response(private_key, private_key)
     receiver_address = "bob@vasp2.com"
     sender_vasp_domain = "vasp1.com"
@@ -416,8 +417,8 @@ class DummyUmaInvoiceCreator(IUmaInvoiceCreator):
 
 
 def test_pay_req_response_create_and_parse() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -499,8 +500,8 @@ def test_pay_req_response_create_and_parse() -> None:
 
 
 def test_v0_pay_req_response_create_and_parse() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -573,9 +574,9 @@ def test_v0_pay_req_response_create_and_parse() -> None:
 
 
 def test_pay_req_with_locked_sending_amount() -> None:
-    sender_signing_private_key = generate_key()
-    receiver_signing_private_key = generate_key()
-    receiver_encryption_private_key = generate_key()
+    sender_signing_private_key = PrivateKey()
+    receiver_signing_private_key = PrivateKey()
+    receiver_encryption_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_signing_private_key, receiver_encryption_private_key
     )
@@ -660,9 +661,9 @@ def test_pay_req_with_locked_sending_amount() -> None:
 
 
 def test_sign_and_verify_payreq_response_backing_signatures() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
-    backing_vasp_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
+    backing_vasp_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -754,8 +755,8 @@ def _create_metadata_with_invoice_uuid() -> str:
 
 
 def test_lnurlp_response_create_and_parse() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -864,8 +865,8 @@ def test_direct_lnurlp_response_v0_parse() -> None:
 
 
 def test_parse_v0_lnurlp_response() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )
@@ -961,9 +962,9 @@ def test_parse_v0_lnurlp_response() -> None:
 
 
 def test_sign_and_verify_lnurlp_response_with_backing_signature() -> None:
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
-    backing_vasp_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
+    backing_vasp_private_key = PrivateKey()
     payer_data_options = create_counterparty_data_options(
         {
             CounterpartyDataKeys.NAME.value: False,
@@ -1030,9 +1031,9 @@ def test_sign_and_verify_lnurlp_response_with_backing_signature() -> None:
 
 
 def test_invalid_lnurlp_signature() -> None:
-    private_key = generate_key()
+    private_key = PrivateKey()
     pubkey_response = _create_pubkey_response(private_key, private_key)
-    different_private_key = generate_key()
+    different_private_key = PrivateKey()
     nonce_cache = InMemoryNonceCache(datetime.fromtimestamp(1, timezone.utc))
 
     receiver_address = "bob@vasp2.com"
@@ -1051,7 +1052,7 @@ def test_invalid_lnurlp_signature() -> None:
 
 
 def test_lnurlp_duplicate_nonce() -> None:
-    private_key = generate_key()
+    private_key = PrivateKey()
     pubkey_response = _create_pubkey_response(private_key, private_key)
     nonce_cache = InMemoryNonceCache(datetime.fromtimestamp(1, timezone.utc))
 
@@ -1071,7 +1072,7 @@ def test_lnurlp_duplicate_nonce() -> None:
 
 
 def test_lnurlp_signature_too_old() -> None:
-    private_key = generate_key()
+    private_key = PrivateKey()
     pubkey_response = _create_pubkey_response(private_key, private_key)
     nonce_cache = InMemoryNonceCache(datetime.now(timezone.utc) + timedelta(seconds=5))
 
@@ -1090,8 +1091,8 @@ def test_lnurlp_signature_too_old() -> None:
 
 
 def test_sign_and_verify_lnurlp_request_with_backing_signature() -> None:
-    sender_private_key = generate_key()
-    backing_vasp_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    backing_vasp_private_key = PrivateKey()
     lnurlp_request_url = create_uma_lnurlp_request_url(
         signing_private_key=sender_private_key.secret,
         receiver_address="$bob@vasp2.com",
@@ -1193,7 +1194,7 @@ def test_payreq_serialization_in_msats() -> None:
 
 
 def test_post_transaction_callback_create_and_parse() -> None:
-    private_key = generate_key()
+    private_key = PrivateKey()
     pubkey_response = _create_pubkey_response(private_key, private_key)
     nonce_cache = InMemoryNonceCache(datetime.fromtimestamp(1, timezone.utc))
 
@@ -1286,7 +1287,7 @@ def test_pubkey_response_create_and_serialize() -> None:
 
 
 def test_uma_invoice_signature() -> None:
-    private_key = generate_key()
+    private_key = PrivateKey()
     pubkey_response = _create_pubkey_response(private_key, private_key)
 
     invoice = create_uma_invoice(
@@ -1311,8 +1312,8 @@ def test_uma_invoice_signature() -> None:
 def test_settlement_options_in_lnurlp_response() -> None:
     from uma.protocol.settlement import SettlementAsset, SettlementOption
 
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
     receiver_address = "bob@vasp2.com"
     lnurlp_request_url = create_uma_lnurlp_request_url(
         signing_private_key=sender_private_key.secret,
@@ -1446,8 +1447,8 @@ def test_create_pay_req_response_for_settlement_layer() -> None:
     currency_code = "USD"
     payer_identifier = "$alice@vasp.com"
     payee_identifier = "$bob@vasp.com"
-    sender_private_key = generate_key()
-    receiver_private_key = generate_key()
+    sender_private_key = PrivateKey()
+    receiver_private_key = PrivateKey()
     receiver_pubkey_response = _create_pubkey_response(
         receiver_private_key, receiver_private_key
     )

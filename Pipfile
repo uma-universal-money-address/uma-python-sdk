@@ -4,8 +4,7 @@ verify_ssl = true
 name = "pypi"
 
 [packages]
-# Pin to avoid pyre issues:
-aiohttp = "<3.10"
+aiohttp = "*"
 async-timeout = "*"
 bech32 = "*"
 coincurve = "*"
@@ -23,7 +22,6 @@ pylint = "*"
 pyre-check = "*"
 pytest = "*"
 pytest-asyncio = "*"
+setuptools = "*"
 tomli = "*"
 wrapt = "*"
-# Need to lock this version to avoid breaking older python versions:
-libcst = "==1.1.0"

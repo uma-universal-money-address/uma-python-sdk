@@ -21,12 +21,13 @@ jobs:
       - name: "Setup Python"
         uses: "actions/setup-python@v4"
         with:
+          python-version: "3.13"
           cache: "pipenv"
-          cache-dependency-path: "sdk/Pipfile.lock"
+          cache-dependency-path: "Pipfile.lock"
       - name: "Install pipenv"
         run: "pip install pipenv wheel"
       - name: "Install dependencies"
-        run: "rm -rf $(pipenv --venv) && pipenv install --dev && pipenv run pip install setuptools"
+        run: "rm -rf $(pipenv --venv) && pipenv --python 3.13 sync --dev"
       - name: "Build dist"
         run: "pipenv run python setup.py sdist"
       - name: Publish package distributions to PyPI

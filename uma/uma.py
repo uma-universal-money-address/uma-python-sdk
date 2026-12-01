@@ -157,6 +157,7 @@ def _run_http_get(url: str) -> str:
 
 async def _gen_run_http_get(url: str) -> str:
     async with ClientSession() as session:
+        # pyre-ignore[16]: Pyre can't resolve aiohttp's version-gated method stubs.
         async with session.get(url) as response:
             response.raise_for_status()
             return await response.text()
