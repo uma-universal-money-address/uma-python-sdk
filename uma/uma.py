@@ -443,14 +443,19 @@ def parse_pay_request(payload: str) -> PayRequest:
         ValueError,
         AttributeError,
     ) as ex:
+        # The exception text can expose SDK internals, and this reason is sent
+        # back to the counterparty VASP. It stays on the chained exception.
         raise InvalidRequestException(
-            f"Error parsing pay request: {ex}",
+            "Error parsing pay request.",
             ErrorCode.PARSE_PAYREQ_REQUEST_ERROR,
         ) from ex
     # The generic deserializer does not enforce primitive field types, and bool
-    # is a subclass of int.
-    timestamp = compliance.signature_timestamp if compliance else 0
-    if not isinstance(timestamp, int) or isinstance(timestamp, bool):
+    # is a subclass of int. A missing timestamp is a missing UMA parameter, not a
+    # parse error. The caller's validation reports it.
+    timestamp = compliance.signature_timestamp if compliance else None
+    if timestamp is not None and (
+        not isinstance(timestamp, int) or isinstance(timestamp, bool)
+    ):
         raise InvalidRequestException(
             "Error parsing pay request: signatureTimestamp must be an integer",
             ErrorCode.PARSE_PAYREQ_REQUEST_ERROR,

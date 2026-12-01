@@ -1570,3 +1570,17 @@ def test_parse_pay_request_accepts_valid_compliance() -> None:
     pay_request = parse_pay_request(_uma_payreq_json())
     compliance = compliance_from_payer_data(none_throws(pay_request.payer_data))
     assert none_throws(compliance).kyc_status == KycStatus.VERIFIED
+
+
+def test_parse_pay_request_reason_does_not_leak_exception_text() -> None:
+    with pytest.raises(InvalidRequestException) as ex:
+        parse_pay_request(_uma_payreq_json(signatureNonce=["1"]))
+    assert ex.value.reason == "Error parsing pay request."
+
+
+def test_parse_pay_request_leaves_missing_timestamp_to_caller() -> None:
+    payload = json.loads(_uma_payreq_json())
+    del payload["payerData"]["compliance"]["signatureTimestamp"]
+    pay_request = parse_pay_request(json.dumps(payload))
+    compliance = compliance_from_payer_data(none_throws(pay_request.payer_data))
+    assert none_throws(compliance).signature_timestamp is None
