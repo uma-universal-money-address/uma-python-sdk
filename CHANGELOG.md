@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0
+
+- Require Python 3.11 or newer. Python 3.9 and 3.10 are past end-of-life and are no longer tested.
+
 ## 1.6.1
 
 - `parse_pay_request` now raises `InvalidRequestException` (`PARSE_PAYREQ_REQUEST_ERROR`, HTTP 400) for malformed pay requests, including bad JSON, malformed amounts, invalid `kycStatus` values and a `signatureTimestamp` that is present but not an integer. A missing `signatureTimestamp` still parses, so callers can report it as a missing UMA parameter. Compliance data is now parsed up front instead of during signature verification. Callers that caught `KeyError`, `ValueError` or `TypeError` from `parse_pay_request` should catch `InvalidRequestException` (an `UmaException`) instead.
