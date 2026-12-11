@@ -8,7 +8,7 @@ from uma.generated.errors import ErrorCode
 from uma.protocol.backing_signature import BackingSignature
 from uma.signing_utils import sign_payload
 from uma.type_utils import none_throws
-from uma.urls import is_domain_local
+from uma.urls import vasp_url
 
 
 @dataclass
@@ -53,7 +53,15 @@ class LnurlpRequest:
     List of backing VASP signatures.
     """
 
-    def encode_to_url(self) -> str:
+    def encode_to_url(self, *, allow_local_development: bool = False) -> str:
+        """
+        Encodes the request as a URL on the receiver's domain.
+
+        Args:
+            allow_local_development: for local development only. Accepts a
+                receiver domain with a port or IP address, and uses http for
+                localhost, 127.0.0.1, *.local and *.internal domains.
+        """
         try:
             [identifier, host] = self.receiver_address.split("@")
         except ValueError as ex:
@@ -62,8 +70,9 @@ class LnurlpRequest:
                 ErrorCode.INTERNAL_ERROR,
             ) from ex
 
-        scheme = "http" if is_domain_local(host) else "https"
-        base_url = f"{scheme}://{host}/.well-known/lnurlp/{identifier}"
+        base_url = vasp_url(
+            host, f"/.well-known/lnurlp/{identifier}", allow_local_development
+        )
         backing_signatures = [
             f"{sig.domain}:{sig.signature}" for sig in (self.backing_signatures or [])
         ]
