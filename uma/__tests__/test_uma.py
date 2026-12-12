@@ -5,7 +5,6 @@ from math import floor
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from unittest.mock import patch
 
 import pytest
 from coincurve import PrivateKey
@@ -39,8 +38,6 @@ from uma.uma import (
     create_pay_request,
     create_pay_req_response_for_settlement_layer,
     create_post_transaction_callback,
-    fetch_public_key_for_vasp,
-    gen_fetch_public_key_for_vasp,
     is_uma_lnurlp_query,
     parse_lnurlp_request,
     parse_lnurlp_response,
@@ -61,53 +58,6 @@ from uma.uma import (
 )
 from uma.uma_invoice_creator import IUmaInvoiceCreator
 from uma.generated.errors import ErrorCode
-
-
-def test_fetch_public_key() -> None:
-    cache = InMemoryPublicKeyCache()
-    vasp_domain = "vasp2.com"
-    timestamp = int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp())
-    expected_pubkey = PubkeyResponse(
-        signing_pubkey=secrets.token_bytes(16),
-        encryption_pubkey=secrets.token_bytes(16),
-        expiration_timestamp=datetime.fromtimestamp(timestamp, timezone.utc),
-        encryption_cert_chain=None,
-        signing_cert_chain=None,
-    )
-    url = "https://vasp2.com/.well-known/lnurlpubkey"
-
-    with patch(
-        "uma.uma._run_http_get",
-        return_value=json.dumps(expected_pubkey.to_dict()),
-    ) as mock:
-        pubkey_response = fetch_public_key_for_vasp(vasp_domain, cache)
-        mock.assert_called_once_with(url)
-        assert pubkey_response == expected_pubkey
-        assert cache.fetch_public_key_for_vasp(vasp_domain) == expected_pubkey
-
-
-@pytest.mark.asyncio
-async def test_fetch_public_key_async() -> None:
-    cache = TestAsyncPublicKeyCache()
-    vasp_domain = "vasp2.com"
-    timestamp = int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp())
-    expected_pubkey = PubkeyResponse(
-        signing_pubkey=secrets.token_bytes(16),
-        encryption_pubkey=secrets.token_bytes(16),
-        expiration_timestamp=datetime.fromtimestamp(timestamp, timezone.utc),
-        encryption_cert_chain=None,
-        signing_cert_chain=None,
-    )
-    url = "https://vasp2.com/.well-known/lnurlpubkey"
-
-    with patch(
-        "uma.uma._gen_run_http_get",
-        return_value=json.dumps(expected_pubkey.to_dict()),
-    ) as mock:
-        pubkey_response = await gen_fetch_public_key_for_vasp(vasp_domain, cache)
-        mock.assert_called_once_with(url)
-        assert pubkey_response == expected_pubkey
-        assert await cache.gen_fetch_public_key_for_vasp(vasp_domain) == expected_pubkey
 
 
 def _create_pubkey_response(

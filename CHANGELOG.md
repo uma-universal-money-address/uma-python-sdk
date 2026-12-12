@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- **Security fix (SSRF)**: Counterparty public key fetching now requires HTTPS, connects only to public IP addresses (blocking private, loopback, link-local, and IPv4-embedding IPv6 ranges), ignores `HTTP_PROXY`/`HTTPS_PROXY`, refuses redirects, and times out after 10 seconds (`InvalidRequestException` with `COUNTERPARTY_PUBKEY_FETCH_ERROR`).
+- **Stricter VASP domain validation**: `fetch_public_key_for_vasp`, `gen_fetch_public_key_for_vasp`, the `verify_*_backing_signatures` functions, `LnurlpRequest.encode_to_url`, and `create_uma_lnurlp_request_url` now accept only bare hostnames (e.g. `vasp.example.com`; punycode for IDNs). Ports, IP addresses, paths, queries, userinfo, and other invalid values raise `InvalidRequestException` (`INVALID_INPUT`).
+- **Local development opt-in**: `localhost`, `127.0.0.1`, `*.local`, and `*.internal` no longer switch to HTTP automatically. Pass `allow_local_development=True` to the functions above to allow ports, IP addresses, non-public addresses, and HTTP for local domains (do not use in production).
+- **Dependencies and TLS**: `fetch_public_key_for_vasp` now uses `aiohttp` instead of `requests`, replacing the `requests` dependency with `certifi`. Certificates are verified against the system trust store and `certifi` (use `SSL_CERT_FILE` instead of `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` for custom roots).
+
 ## 1.7.0
 
 - Require Python 3.11 or newer. Python 3.9 and 3.10 are past end-of-life and are no longer tested.
