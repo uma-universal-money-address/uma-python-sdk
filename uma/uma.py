@@ -1,16 +1,22 @@
 # Copyright ©, 2022-present, Lightspark Group, Inc. - All Rights Reserved
+import asyncio
+import ipaddress
 import json
 import random
 import re
+import socket
+import ssl
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
 from math import floor
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 from uuid import uuid4
 
-import requests
-from aiohttp import ClientSession
+import certifi
+from aiohttp import ClientSession, ClientTimeout, TCPConnector, ThreadedResolver
+from aiohttp.abc import ResolveResult
 from coincurve.ecdsa import cdata_to_der, der_to_cdata, signature_normalize
 from coincurve.keys import PublicKey
 from cryptography.exceptions import InvalidSignature
@@ -64,7 +70,7 @@ from uma.public_key_cache import IAsyncPublicKeyCache, IPublicKeyCache
 from uma.signing_utils import sign_payload
 from uma.type_utils import none_throws
 from uma.uma_invoice_creator import IUmaInvoiceCreator
-from uma.urls import is_domain_local
+from uma.urls import vasp_url
 from uma.version import (
     UMA_PROTOCOL_VERSION,
     ParsedVersion,
@@ -73,18 +79,36 @@ from uma.version import (
     select_lower_version,
 )
 
+_FETCH_TIMEOUT_SECONDS = 10
+
 
 def fetch_public_key_for_vasp(
-    vasp_domain: str, cache: IPublicKeyCache
+    vasp_domain: str,
+    cache: IPublicKeyCache,
+    *,
+    allow_local_development: bool = False,
 ) -> PubkeyResponse:
+    """
+    Fetches a VASP's public keys from https://<vasp_domain>/.well-known/lnurlpubkey,
+    or returns them from `cache`.
+
+    `vasp_domain` must be a bare public hostname. The fetch connects only to
+    public IP addresses, does not follow redirects and times out.
+
+    Args:
+        vasp_domain: the domain of the VASP, e.g. vasp.example.com.
+        cache: the public key cache.
+        allow_local_development: for local development only. Also accepts a
+            port or IP address, allows private and loopback addresses, and uses
+            http for localhost, 127.0.0.1, *.local and *.internal domains.
+    """
+    url = vasp_url(vasp_domain, "/.well-known/lnurlpubkey", allow_local_development)
     public_key = cache.fetch_public_key_for_vasp(vasp_domain)
     if public_key:
         return public_key
 
-    scheme = "http://" if is_domain_local(vasp_domain) else "https://"
-    url = scheme + vasp_domain + "/.well-known/lnurlpubkey"
     try:
-        response = _run_http_get(url)
+        response = _http_get(url, allow_local_development)
     except Exception as ex:  # pylint: disable=broad-except
         raise InvalidRequestException(
             f"Unable to fetch pubkey from {vasp_domain}. Make sure the vasp domain is correct.",
@@ -96,16 +120,21 @@ def fetch_public_key_for_vasp(
 
 
 async def gen_fetch_public_key_for_vasp(
-    vasp_domain: str, cache: IAsyncPublicKeyCache
+    vasp_domain: str,
+    cache: IAsyncPublicKeyCache,
+    *,
+    allow_local_development: bool = False,
 ) -> PubkeyResponse:
+    """
+    Async version of fetch_public_key_for_vasp, with the same rules.
+    """
+    url = vasp_url(vasp_domain, "/.well-known/lnurlpubkey", allow_local_development)
     public_key = await cache.gen_fetch_public_key_for_vasp(vasp_domain)
     if public_key:
         return public_key
 
-    scheme = "http://" if is_domain_local(vasp_domain) else "https://"
-    url = scheme + vasp_domain + "/.well-known/lnurlpubkey"
     try:
-        response_text = await _gen_run_http_get(url)
+        response_text = await _gen_http_get(url, allow_local_development)
     except Exception as ex:
         raise InvalidRequestException(
             f"Unable to fetch pubkey from {vasp_domain}. Make sure the vasp domain is correct.",
@@ -147,19 +176,82 @@ def parse_pubkey_response(response: str) -> PubkeyResponse:
     return PubkeyResponse.from_json(response)
 
 
-def _run_http_get(url: str) -> str:
-    session = requests.session()
-    response = session.get(url=url)
-    response.raise_for_status()
-    session.close()
-    return response.text
+_IPV6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+_IPV6_TRANSLATION_PREFIXES = [
+    ipaddress.ip_network(prefix)
+    for prefix in ["64:ff9b::/96", "64:ff9b:1::/48", "2001::/32", "2002::/16"]
+]
 
 
-async def _gen_run_http_get(url: str) -> str:
-    async with ClientSession() as session:
+def _is_public_address(address: str) -> bool:
+    if "%" in address:
+        return False
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            return _is_public_address(str(ip.ipv4_mapped))
+        # NAT64, Teredo and 6to4 embed an IPv4 target we cannot judge here.
+        if ip not in _IPV6_GLOBAL_UNICAST or any(
+            ip in prefix for prefix in _IPV6_TRANSLATION_PREFIXES
+        ):
+            return False
+    return ip.is_global and not ip.is_multicast
+
+
+def _check_public_addresses(addresses: Iterable[str]) -> None:
+    # Refuse if any answer is non-public, so a mixed DNS answer cannot pick the target.
+    if not all(_is_public_address(address) for address in addresses):
+        raise OSError("Refusing to connect to a non-public address.")
+
+
+def _ssl_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.load_verify_locations(certifi.where())
+    return context
+
+
+def _check_status(status: int) -> None:
+    # Redirects are refused too, since their target was never checked.
+    if not 200 <= status < 300:
+        raise OSError(f"Unexpected HTTP status {status}.")
+
+
+def _http_get(url: str, allow_local_development: bool) -> str:
+    # A thread with its own event loop works whether or not the caller is
+    # already inside one, and keeps a single pinned implementation.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(
+            lambda: asyncio.run(_gen_http_get(url, allow_local_development))
+        ).result()
+
+
+class _PublicAddressResolver(ThreadedResolver):
+    async def resolve(
+        self,
+        host: str,
+        port: int = 0,
+        family: socket.AddressFamily = socket.AF_INET,  # pylint: disable=no-member
+    ) -> List[ResolveResult]:
+        results = await super().resolve(host, port, family)
+        _check_public_addresses(result["host"] for result in results)
+        return results
+
+
+async def _gen_http_get(url: str, allow_local_development: bool) -> str:
+    # aiohttp connects to the addresses the resolver returns, so checking them
+    # there pins the connection. A fresh connector per call means no DNS cache.
+    connector = TCPConnector(
+        use_dns_cache=False,
+        resolver=None if allow_local_development else _PublicAddressResolver(),
+    )
+    async with ClientSession(
+        connector=connector, timeout=ClientTimeout(total=_FETCH_TIMEOUT_SECONDS)
+    ) as session:
         # pyre-ignore[16]: Pyre can't resolve aiohttp's version-gated method stubs.
-        async with session.get(url) as response:
-            response.raise_for_status()
+        async with session.get(
+            url, allow_redirects=False, ssl=_ssl_context()
+        ) as response:
+            _check_status(response.status)
             return await response.text()
 
 
@@ -195,7 +287,10 @@ def verify_pay_request_signature(
 
 
 def verify_pay_request_backing_signatures(
-    request: PayRequest, cache: IPublicKeyCache
+    request: PayRequest,
+    cache: IPublicKeyCache,
+    *,
+    allow_local_development: bool = False,
 ) -> None:
     if not request.payer_data:
         raise InvalidRequestException(
@@ -214,7 +309,11 @@ def verify_pay_request_backing_signatures(
     if backing_signatures:
         payload = request.signable_payload()
         for backing_sig in backing_signatures:
-            backing_vasp_pubkeys = fetch_public_key_for_vasp(backing_sig.domain, cache)
+            backing_vasp_pubkeys = fetch_public_key_for_vasp(
+                backing_sig.domain,
+                cache,
+                allow_local_development=allow_local_development,
+            )
             _verify_signature(
                 payload,
                 backing_sig.signature,
@@ -469,6 +568,8 @@ def create_uma_lnurlp_request_url(
     sender_vasp_domain: str,
     is_subject_to_travel_rule: bool,
     uma_version_override: Optional[str] = None,
+    *,
+    allow_local_development: bool = False,
 ) -> str:
     """
     Creates a signed uma request URL.
@@ -478,6 +579,9 @@ def create_uma_lnurlp_request_url(
         receiver_address: the address of the receiver of the payment (i.e. $bob@vasp2).
         sender_vasp_domain: the domain of the VASP that is sending the payment. It will be used by the receiver to fetch the public keys of the sender.
         is_subject_to_travel_rule: whether the sending VASP is a financial institution that requires travel rule information.
+        allow_local_development: for local development only. Accepts a receiver
+            domain with a port or IP address, and uses http for localhost,
+            127.0.0.1, *.local and *.internal domains.
     """
 
     nonce = generate_nonce()
@@ -491,7 +595,7 @@ def create_uma_lnurlp_request_url(
         uma_version=uma_version_override or UMA_PROTOCOL_VERSION,
     )
     request.signature = sign_payload(request.signable_payload(), signing_private_key)
-    return request.encode_to_url()
+    return request.encode_to_url(allow_local_development=allow_local_development)
 
 
 def parse_lnurlp_request(url: str) -> LnurlpRequest:
@@ -625,7 +729,10 @@ def verify_uma_lnurlp_query_signature(
 
 
 def verify_uma_lnurlp_query_backing_signatures(
-    request: LnurlpRequest, cache: IPublicKeyCache
+    request: LnurlpRequest,
+    cache: IPublicKeyCache,
+    *,
+    allow_local_development: bool = False,
 ) -> None:
     """
     Verifies the backing signatures on an uma Lnurlp query. You may optionally
@@ -636,6 +743,8 @@ def verify_uma_lnurlp_query_backing_signatures(
         request: the signed request to verify.
         cache: the public key cache to use. You can use the InMemoryPublicKeyCache class,
         or implement your own persistent cache with any storage type.
+        allow_local_development: for local development only. See
+            fetch_public_key_for_vasp.
     """
     if not request.backing_signatures:
         return
@@ -644,7 +753,11 @@ def verify_uma_lnurlp_query_backing_signatures(
     if backing_signatures:
         payload = request.signable_payload()
         for backing_sig in backing_signatures:
-            backing_vasp_pubkeys = fetch_public_key_for_vasp(backing_sig.domain, cache)
+            backing_vasp_pubkeys = fetch_public_key_for_vasp(
+                backing_sig.domain,
+                cache,
+                allow_local_development=allow_local_development,
+            )
             _verify_signature(
                 payload,
                 backing_sig.signature,
@@ -947,6 +1060,8 @@ def verify_pay_req_response_backing_signatures(
     cache: IPublicKeyCache,
     sender_address: str,
     receiver_address: str,
+    *,
+    allow_local_development: bool = False,
 ) -> None:
     payee_data = response.payee_data
     if not payee_data:
@@ -985,7 +1100,11 @@ def verify_pay_req_response_backing_signatures(
             sender_address, payee_data_identifier
         )
         for backing_sig in backing_signatures:
-            backing_vasp_pubkeys = fetch_public_key_for_vasp(backing_sig.domain, cache)
+            backing_vasp_pubkeys = fetch_public_key_for_vasp(
+                backing_sig.domain,
+                cache,
+                allow_local_development=allow_local_development,
+            )
             _verify_signature(
                 payload,
                 backing_sig.signature,
@@ -1103,7 +1222,10 @@ def verify_uma_lnurlp_response_signature(
 
 
 def verify_uma_lnurlp_response_backing_signatures(
-    response: LnurlpResponse, cache: IPublicKeyCache
+    response: LnurlpResponse,
+    cache: IPublicKeyCache,
+    *,
+    allow_local_development: bool = False,
 ) -> None:
     """
     Verifies the backing signatures on an uma Lnurlp query. You may optionally
@@ -1114,6 +1236,8 @@ def verify_uma_lnurlp_response_backing_signatures(
         response: the signed response to verify.
         cache: the public key cache to use. You can use the InMemoryPublicKeyCache class,
         or implement your own persistent cache with any storage type.
+        allow_local_development: for local development only. See
+            fetch_public_key_for_vasp.
     """
     if not response.compliance:
         raise InvalidRequestException(
@@ -1126,7 +1250,11 @@ def verify_uma_lnurlp_response_backing_signatures(
         return
     for backing_sig in backing_signatures:
         payload = response.signable_payload()
-        backing_vasp_pubkeys = fetch_public_key_for_vasp(backing_sig.domain, cache)
+        backing_vasp_pubkeys = fetch_public_key_for_vasp(
+            backing_sig.domain,
+            cache,
+            allow_local_development=allow_local_development,
+        )
         _verify_signature(
             payload, backing_sig.signature, backing_vasp_pubkeys.get_signing_pubkey()
         )
